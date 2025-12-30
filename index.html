@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Suomen Kartta - Full Screen</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            background-color: #121212;
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            color: #ecf0f1;
+            overflow: hidden;
+            height: 100vh;
+        }
+
+        /* --- Kartta koko ruudulle --- */
+        .map-wrapper {
+            position: relative;
+            background: #1e1e1e;
+            width: 100vw;
+            height: 100vh;
+            margin: 0;
+            padding: 0;
+            border-radius: 0;
+            box-shadow: none;
+            overflow: hidden;
+            /* Alustetaan CSS-muuttujat skaalautuvalle tekstille */
+            --map-scale: 1;
+            --base-font-size: 21px;
+        }
+
+        /* UI Controls (Napit vasemmalla ylhäällä) */
+        #ui-controls {
+            position: absolute;
+            top: 15px; left: 15px; z-index: 200;
+            display: flex;
+            gap: 5px;
+        }
+
+        .ctrl-btn {
+            background: #34495e; color: white; border: 1px solid #555;
+            padding: 8px 12px; border-radius: 5px; cursor: pointer; font-weight: bold;
+            font-size: 14px;
+            transition: background 0.2s;
+        }
+        .ctrl-btn:hover { background: #2c3e50; }
+        .ctrl-btn.active {
+            background: #e67e22;
+            border-color: #d35400;
+            color: #fff;
+        }
+
+        /* Koordinaattiboksi */
+        #coords {
+            position: absolute; top: 15px; right: 15px;
+            background: rgba(0, 0, 0, 0.8); color: #ecf0f1;
+            padding: 8px 12px; border-radius: 5px;
+            font-family: 'Courier New', monospace; font-size: 12px;
+            pointer-events: none; z-index: 101; border: 1px solid #444;
+            min-width: 200px; text-align: right;
+            display: none;
+        }
+
+        /* Kalibrointipaneeli */
+        #calibration-panel {
+            position: absolute; top: 60px; left: 15px;
+            background: rgba(30, 30, 30, 0.95); padding: 15px;
+            border-radius: 8px; border: 1px solid #444; z-index: 102;
+            width: 320px; max-height: 80vh; overflow-y: auto;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.5);
+            display: none;
+        }
+
+        #calibration-panel h3 { margin: 0 0 10px 0; font-size: 14px; color: #3498db; }
+        
+        .control-group {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 6px; font-size: 12px;
+        }
+        .control-group label { width: 140px; }
+        .control-group input { 
+            width: 70px; background: #333; border: 1px solid #555; 
+            color: white; padding: 4px; text-align: right;
+        }
+        .divider { border-bottom: 1px solid #444; margin: 10px 0; }
+        .sub-header { color: #e67e22; font-size: 11px; font-weight: bold; margin-bottom: 5px; text-transform: uppercase;}
+
+        #output-code {
+            display: block; width: 100%; height: 100px;
+            background: #111; color: #2ecc71; border: 1px solid #333;
+            font-family: 'Courier New', monospace; font-size: 10px;
+            margin-top: 10px; padding: 5px; box-sizing: border-box; resize: none;
+        }
+
+        .panel-btn {
+            width: 100%; padding: 8px; background: #2980b9;
+            color: white; border: none; border-radius: 4px; cursor: pointer; margin-bottom: 10px;
+        }
+        .panel-btn:hover { background: #3498db; }
+        
+        .secondary-btn { background: #555; }
+        .secondary-btn:hover { background: #666; }
+
+        /* Popup Infoikkuna */
+        #city-popup {
+            display: none;
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            background: #2c3e50;
+            border: 2px solid #e67e22;
+            border-radius: 8px;
+            padding: 20px;
+            z-index: 300;
+            width: 300px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.8);
+            color: #ecf0f1;
+        }
+        #city-popup h2 { margin-top: 0; color: #e67e22; border-bottom: 1px solid #555; padding-bottom: 10px; }
+        #city-popup p { font-size: 14px; line-height: 1.5; }
+        #popup-close {
+            position: absolute; top: 10px; right: 10px;
+            background: none; border: none; color: #ccc;
+            font-size: 20px; cursor: pointer;
+        }
+        #popup-close:hover { color: #fff; }
+
+        /* Maakunnan nimi tooltip (Hover) */
+        #region-tooltip {
+            display: none;
+            position: fixed;
+            background: rgba(0, 0, 0, 0.9);
+            color: #fff;
+            padding: 6px 12px;
+            border-radius: 4px;
+            font-size: 14px;
+            pointer-events: none;
+            z-index: 400;
+            border: 1px solid #e67e22;
+            white-space: nowrap;
+        }
+
+        /* SVG Tyylit */
+        svg { display: block; width: 100%; height: 100%; }
+        
+        path { 
+            fill: #2ecc71; 
+            stroke: #1e1e1e; 
+            stroke-width: 0.7; 
+            vector-effect: non-scaling-stroke; 
+            transition: fill 0.2s, stroke 0.2s;
+        }
+
+        /* Maakunnan korostus vain View-tilassa */
+        .view-mode-active .region-path:hover {
+            fill: #34e77f; /* Hieman kirkkaampi vihreä */
+            stroke: #fff;
+            stroke-width: 1.5;
+            cursor: pointer;
+        }
+
+        .grid-line { fill: none; stroke: #e74c3c; stroke-width: 0.5; vector-effect: non-scaling-stroke; opacity: 0.6; pointer-events: none; }
+        .grid-text { font-size: 14px; fill: #e74c3c; opacity: 0.8; pointer-events: none; }
+        
+        /* Kaupunkipallot ja tekstit */
+        .city-circle { 
+            stroke: #fff; stroke-width: 1.5; fill: #e67e22; 
+            transition: r 0.2s, fill 0.2s;
+        }
+        /* View-tilassa kursori on pointer pallon päällä */
+        .view-mode-active .city-circle { cursor: pointer; }
+        .view-mode-active .city-circle:hover { fill: #f39c12; r: 6; }
+
+        text.city-label {
+            /* Lasketaan fonttikoko dynaamisesti zoomin (map-scale) perusteella */
+            font-size: calc(var(--base-font-size) / var(--map-scale));
+            font-weight: bold; 
+            fill: #ffffff; 
+            pointer-events: none;
+            paint-order: stroke; 
+            stroke: #1e1e1e; 
+            /* Myös reuna skaalautuu käänteisesti */
+            stroke-width: calc(3px / var(--map-scale));
+            stroke-linecap: round; 
+            stroke-linejoin: round;
+            transition: opacity 0.2s;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="map-wrapper" id="container">
+        
+        <!-- UI Kontrollit -->
+        <div id="ui-controls">
+            <button class="ctrl-btn" id="toggle-panel-btn" onclick="toggleMainPanel()">⚙️ Säädöt (S)</button>
+            <button class="ctrl-btn active" id="btn-move" onclick="setMode('move')">Move (M)</button>
+            <button class="ctrl-btn" id="btn-view" onclick="setMode('view')">View (V)</button>
+            <button class="ctrl-btn active" id="btn-names" onclick="toggleCityNames()">Names: ON (N)</button>
+        </div>
+
+        <!-- Säädöt Paneeli -->
+        <div id="calibration-panel">
+            <button id="coords-btn" class="panel-btn secondary-btn" onclick="toggleCoords()">Näytä Koordinaatit</button>
+            <button id="grid-btn" class="panel-btn" onclick="toggleGrid()">Näytä Grid</button>
+            
+            <div class="sub-header">Perusasetukset</div>
+            <div class="control-group"><label>Scale X (Lon)</label><input type="number" step="0.1" id="inp-scaleX" oninput="updateParams()"></div>
+            <div class="control-group"><label>Scale Y (Lat)</label><input type="number" step="0.1" id="inp-scaleY" oninput="updateParams()"></div>
+            <div class="control-group"><label>Rotation (°)</label><input type="number" step="0.1" id="inp-rotate" oninput="updateParams()"></div>
+            <div class="control-group"><label>Offset X</label><input type="number" step="1" id="inp-tx" oninput="updateParams()"></div>
+            <div class="control-group"><label>Offset Y</label><input type="number" step="1" id="inp-ty" oninput="updateParams()"></div>
+            
+            <!-- UUSI SÄÄTÖ: Fontin koko -->
+            <div class="control-group"><label>Font Size</label><input type="number" step="1" id="inp-fontSize" oninput="updateParams()"></div>
+
+            <div class="divider"></div>
+            <div class="sub-header">Vääristymät (Distortion)</div>
+            <div class="control-group"><label>Taper Top (X)</label><input type="number" step="0.05" id="inp-distortX" oninput="updateParams()"></div>
+            <div class="control-group"><label>Crush Bottom (Y)</label><input type="number" step="0.5" id="inp-distortY" oninput="updateParams()"></div>
+            <div class="divider"></div>
+            <textarea id="output-code" readonly></textarea>
+        </div>
+
+        <!-- Info Popup (Klikkaus kaupungille) -->
+        <div id="city-popup">
+            <button id="popup-close" onclick="hidePopup()">×</button>
+            <h2 id="popup-title">Kaupunki</h2>
+            <p id="popup-content">Tietoa kaupungista.</p>
+        </div>
+
+        <!-- Maakunta Tooltip (Hover) -->
+        <div id="region-tooltip"></div>
+
+        <div id="coords">Lat: 0.0000 | Lon: 0.0000<br>X: 0.0 | Y: 0.0</div>
+    </div>
+
+    <script src="mapdata.js"></script>
+    <script src="cities.js"></script>
+
+    <script>
+        // --- Konfiguraatio ---
+        const Config = {
+            scaleX: 36, scaleY: -86.1,
+            rotation: -1.6,
+            translateX: 516, translateY: 535,
+            distortX: 0.2, distortY: -15,
+            centerLat: 65.0, centerLon: 26.0,
+            fontSize: 21 // Oletusfonttikoko
+        };
+
+        // --- Globaalit tilamuuttujat ---
+        let appMode = 'move'; // 'move' tai 'view'
+        let namesVisible = true;
+        let gridVisible = false;
+
+        function initInputs() {
+            document.getElementById('inp-scaleX').value = Config.scaleX;
+            document.getElementById('inp-scaleY').value = Config.scaleY;
+            document.getElementById('inp-rotate').value = Config.rotation;
+            document.getElementById('inp-tx').value = Config.translateX;
+            document.getElementById('inp-ty').value = Config.translateY;
+            document.getElementById('inp-distortX').value = Config.distortX;
+            document.getElementById('inp-distortY').value = Config.distortY;
+            document.getElementById('inp-fontSize').value = Config.fontSize;
+            
+            // Alusta CSS-muuttuja
+            document.getElementById('container').style.setProperty('--base-font-size', Config.fontSize + "px");
+            
+            updateOutputText();
+        }
+
+        function updateOutputText() {
+            const txt = `const Config = {\n    scaleX: ${Config.scaleX}, scaleY: ${Config.scaleY},\n    rotation: ${Config.rotation},\n    translateX: ${Config.translateX}, translateY: ${Config.translateY},\n    distortX: ${Config.distortX}, distortY: ${Config.distortY},\n    centerLat: 65.0, centerLon: 26.0,\n    fontSize: ${Config.fontSize}\n};`;
+            document.getElementById('output-code').value = txt;
+        }
+
+        function toRadians(deg) { return deg * (Math.PI / 180); }
+
+        function latLonToPx(lat, lon) {
+            let dLon = lon - Config.centerLon;
+            let dLat = lat - Config.centerLat;
+            let xS = dLon * Config.scaleX;
+            let yS = dLat * Config.scaleY;
+
+            // Distortion
+            let yDist = yS + (Config.distortY * yS * Math.abs(yS) / 100000);
+            let xDist = xS * (1 + (Config.distortX * yDist / 1000));
+
+            // Rotation
+            const rad = toRadians(Config.rotation);
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+
+            let xRot = (xDist * cos) - (yDist * sin);
+            let yRot = (xDist * sin) + (yDist * cos);
+
+            return {
+                x: xRot + Config.translateX,
+                y: yRot + Config.translateY
+            };
+        }
+
+        function pxToLatLon(targetX, targetY) {
+            let xRot = targetX - Config.translateX;
+            let yRot = targetY - Config.translateY;
+            
+            const rad = toRadians(-Config.rotation);
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+            let xDist = (xRot * cos) - (yRot * sin);
+            let yDist = (xRot * sin) + (yRot * cos);
+
+            let guessLat = Config.centerLat + (yDist / Config.scaleY);
+            let guessLon = Config.centerLon + (xDist / Config.scaleX);
+
+            for(let i = 0; i < 10; i++) {
+                let projected = latLonToPx(guessLat, guessLon);
+                let errorX = targetX - projected.x;
+                let errorY = targetY - projected.y;
+
+                if (Math.abs(errorX) < 0.05 && Math.abs(errorY) < 0.05) break;
+
+                guessLon += errorX / Config.scaleX;
+                guessLat += errorY / Config.scaleY;
+            }
+
+            return { lat: guessLat, lon: guessLon };
+        }
+
+        // --- SVG Alustus ---
+        const container = document.getElementById('container');
+        const coordsDisplay = document.getElementById('coords');
+        const svgNS = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNS, "svg");
+        svg.setAttribute("viewBox", "0 0 1000 1000");
+
+        const mapGroup = document.createElementNS(svgNS, "g");
+        svg.appendChild(mapGroup);
+        const regionGroup = document.createElementNS(svgNS, "g");
+        const gridGroup = document.createElementNS(svgNS, "g");
+        const cityGroup = document.createElementNS(svgNS, "g");
+
+        mapGroup.appendChild(regionGroup);
+        mapGroup.appendChild(gridGroup);
+        mapGroup.appendChild(cityGroup);
+
+        const regionTooltip = document.getElementById('region-tooltip');
+
+        if (typeof FINLAND_MAP_DATA !== 'undefined') {
+            FINLAND_MAP_DATA.forEach(region => {
+                const path = document.createElementNS(svgNS, "path");
+                path.setAttribute("d", region.d);
+                path.setAttribute("class", "region-path"); // Lisätty luokka
+                
+                // Tapahtumat maakunnille
+                path.addEventListener('mouseenter', (e) => {
+                    if (appMode !== 'view') return;
+                    regionTooltip.textContent = region.name;
+                    regionTooltip.style.display = 'block';
+                });
+
+                path.addEventListener('mousemove', (e) => {
+                    if (appMode !== 'view') return;
+                    regionTooltip.style.left = (e.clientX + 15) + 'px';
+                    regionTooltip.style.top = (e.clientY + 15) + 'px';
+                });
+
+                path.addEventListener('mouseleave', () => {
+                    if (appMode !== 'view') return;
+                    regionTooltip.style.display = 'none';
+                });
+
+                regionGroup.appendChild(path);
+            });
+        }
+
+        // --- Kaupunkien piirto ---
+        function drawCities() {
+            cityGroup.innerHTML = '';
+            if (typeof CITIES_GEO !== 'undefined') {
+                CITIES_GEO.forEach((city, index) => {
+                    const coords = latLonToPx(city.lat, city.lon);
+                    const groupId = "city-g-" + index;
+                    
+                    // Pallo
+                    const circle = document.createElementNS(svgNS, "circle");
+                    circle.setAttribute("cx", coords.x); circle.setAttribute("cy", coords.y);
+                    circle.setAttribute("r", "4.5");
+                    circle.setAttribute("class", "city-circle");
+                    
+                    // Tapahtumat pallolle
+                    circle.addEventListener('click', (e) => {
+                        e.stopPropagation(); // Estää kartan klikkaamisen
+                        if (appMode === 'view') {
+                            showPopup(city);
+                        }
+                    });
+
+                    // Mouseover logic nimien näyttämiseen
+                    circle.addEventListener('mouseenter', () => {
+                        if (!namesVisible) {
+                            const label = document.getElementById(`label-${index}`);
+                            if (label) label.style.opacity = "1";
+                        }
+                    });
+
+                    circle.addEventListener('mouseleave', () => {
+                        if (!namesVisible) {
+                            const label = document.getElementById(`label-${index}`);
+                            if (label) label.style.opacity = "0";
+                        }
+                    });
+
+                    cityGroup.appendChild(circle);
+
+                    // Kaupungin teksti
+                    const label = document.createElementNS(svgNS, "text");
+                    label.setAttribute("x", coords.x + 4); // <-- 4 pikseliä oikealle
+                    label.setAttribute("y", coords.y + 2); // <-- 4 pikseliä alas
+                    label.textContent = city.name;
+                    label.setAttribute("class", "city-label");
+                    label.setAttribute("id", `label-${index}`);
+                    
+                    // Aseta näkyvyys tilan mukaan
+                    label.style.opacity = namesVisible ? "1" : "0";
+
+                    cityGroup.appendChild(label);
+                });
+            }
+        }
+
+        function drawGrid() {
+            gridGroup.innerHTML = '';
+            if (!gridVisible) return;
+            const steps = 20;
+
+            for (let lat = 59; lat <= 71; lat += 1) {
+                let d = "";
+                for (let i = 0; i <= steps; i++) {
+                    const lon = 18 + (33 - 18) * (i / steps);
+                    const pt = latLonToPx(lat, lon);
+                    d += (i === 0 ? "M" : "L") + pt.x + "," + pt.y + " ";
+                }
+                const path = document.createElementNS(svgNS, "path");
+                path.setAttribute("d", d); path.setAttribute("class", "grid-line");
+                gridGroup.appendChild(path);
+                const start = latLonToPx(lat, 18);
+                const text = document.createElementNS(svgNS, "text");
+                text.setAttribute("x", start.x - 35); text.setAttribute("y", start.y + 5);
+                text.textContent = lat + "°"; text.setAttribute("class", "grid-text");
+                gridGroup.appendChild(text);
+            }
+
+            for (let lon = 18; lon <= 33; lon += 1) {
+                let d = "";
+                for (let i = 0; i <= steps; i++) {
+                    const lat = 59 + (71 - 59) * (i / steps);
+                    const pt = latLonToPx(lat, lon);
+                    d += (i === 0 ? "M" : "L") + pt.x + "," + pt.y + " ";
+                }
+                const path = document.createElementNS(svgNS, "path");
+                path.setAttribute("d", d); path.setAttribute("class", "grid-line");
+                gridGroup.appendChild(path);
+                const start = latLonToPx(59, lon); 
+                const text = document.createElementNS(svgNS, "text");
+                text.setAttribute("x", start.x - 10); text.setAttribute("y", start.y + 20);
+                text.textContent = lon + "°"; text.setAttribute("class", "grid-text");
+                gridGroup.appendChild(text);
+            }
+        }
+
+        // --- Käyttöliittymä Logiikka ---
+
+        // Tilan vaihto
+        window.setMode = function(mode) {
+            appMode = mode;
+            
+            // UI päivitys
+            document.getElementById('btn-move').classList.toggle('active', mode === 'move');
+            document.getElementById('btn-view').classList.toggle('active', mode === 'view');
+            
+            // Kartan wrapperin luokka
+            const wrapper = document.getElementById('container');
+            if (mode === 'move') {
+                wrapper.style.cursor = 'grab';
+                wrapper.classList.remove('view-mode-active');
+                hidePopup(); // Piilota popup kun aletaan liikkua
+                regionTooltip.style.display = 'none'; // Piilota myös maakunta-tooltip
+            } else {
+                wrapper.style.cursor = 'default';
+                wrapper.classList.add('view-mode-active');
+            }
+        };
+
+        // Kaupunkien nimien toggle
+        window.toggleCityNames = function() {
+            namesVisible = !namesVisible;
+            const btn = document.getElementById('btn-names');
+            btn.innerText = namesVisible ? "Names: ON (N)" : "Names: OFF (N)";
+            btn.classList.toggle('active', namesVisible);
+
+            // Päivitä kaikki labelit
+            const labels = document.getElementsByClassName('city-label');
+            for (let label of labels) {
+                label.style.opacity = namesVisible ? "1" : "0";
+            }
+        };
+
+        // Popup toiminnot
+        window.showPopup = function(city) {
+            const popup = document.getElementById('city-popup');
+            document.getElementById('popup-title').innerText = city.name;
+            document.getElementById('popup-content').innerText = city.info || "Ei tietoja.";
+            popup.style.display = 'block';
+        };
+
+        window.hidePopup = function() {
+            document.getElementById('city-popup').style.display = 'none';
+        };
+
+        window.toggleMainPanel = function() {
+            const panel = document.getElementById('calibration-panel');
+            const btn = document.getElementById('toggle-panel-btn');
+            if (panel.style.display === 'none') {
+                panel.style.display = 'block'; 
+                btn.innerText = "⚙️ Piilota (S)";
+                btn.classList.add('active');
+            } else {
+                panel.style.display = 'none'; 
+                btn.innerText = "⚙️ Säädöt (S)";
+                btn.classList.remove('active');
+            }
+        };
+
+        window.toggleCoords = function() {
+            const coords = document.getElementById('coords');
+            const btn = document.getElementById('coords-btn');
+            if (coords.style.display === 'none') {
+                coords.style.display = 'block';
+                btn.innerText = "Piilota Koordinaatit";
+            } else {
+                coords.style.display = 'none';
+                btn.innerText = "Näytä Koordinaatit";
+            }
+        };
+
+        window.updateParams = function() {
+            Config.scaleX = parseFloat(document.getElementById('inp-scaleX').value) || 0;
+            Config.scaleY = parseFloat(document.getElementById('inp-scaleY').value) || 0;
+            Config.rotation = parseFloat(document.getElementById('inp-rotate').value) || 0;
+            Config.translateX = parseFloat(document.getElementById('inp-tx').value) || 0;
+            Config.translateY = parseFloat(document.getElementById('inp-ty').value) || 0;
+            Config.distortX = parseFloat(document.getElementById('inp-distortX').value) || 0;
+            Config.distortY = parseFloat(document.getElementById('inp-distortY').value) || 0;
+            
+            // Päivitä fontin koko
+            Config.fontSize = parseFloat(document.getElementById('inp-fontSize').value) || 13;
+            document.getElementById('container').style.setProperty('--base-font-size', Config.fontSize + "px");
+
+            drawCities();
+            if (gridVisible) drawGrid();
+            updateOutputText();
+        };
+
+        window.toggleGrid = function() {
+            gridVisible = !gridVisible;
+            document.getElementById('grid-btn').innerText = gridVisible ? "Piilota Grid" : "Näytä Grid";
+            drawGrid();
+        };
+
+        // --- Näppäinoikotiet ---
+        document.addEventListener('keydown', (e) => {
+            // Estä toiminta jos käyttäjä kirjoittaa input-kenttään
+            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+
+            switch(e.key.toLowerCase()) {
+                case 'm': setMode('move'); break;
+                case 'v': setMode('view'); break;
+                case 'n': toggleCityNames(); break;
+                case 's': toggleMainPanel(); break;
+            }
+        });
+
+        // --- Initialisointi ---
+        container.appendChild(svg);
+        initInputs();
+        drawCities();
+        setMode('move'); // Oletustila
+
+        // --- Kartan liikuttelu ja zoomaus ---
+        let state = { scale: 1, panning: false, pointX: 0, pointY: 0, startX: 0, startY: 0 };
+
+        const setTransform = () => {
+            mapGroup.style.transform = `translate(${state.pointX}px, ${state.pointY}px) scale(${state.scale})`;
+        };
+
+        const updateCoords = (clientX, clientY) => {
+            if (coordsDisplay.style.display === 'none') return;
+            const rect = container.getBoundingClientRect();
+            const mapX = (clientX - rect.left - state.pointX) / state.scale;
+            const mapY = (clientY - rect.top - state.pointY) / state.scale;
+            const geo = pxToLatLon(mapX, mapY);
+            coordsDisplay.innerHTML = `Lat: ${geo.lat.toFixed(4)} | Lon: ${geo.lon.toFixed(4)}<br>X: ${mapX.toFixed(1)} | Y: ${mapY.toFixed(1)}`;
+        };
+
+        container.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            // Zoomaus toimii molemmissa tiloissa
+            const rect = container.getBoundingClientRect();
+            const xs = (e.clientX - rect.left - state.pointX) / state.scale;
+            const ys = (e.clientY - rect.top - state.pointY) / state.scale;
+            state.scale *= (-e.deltaY > 0 ? 1.1 : 0.9);
+            state.scale = Math.min(Math.max(0.5, state.scale), 20);
+            state.pointX = e.clientX - rect.left - xs * state.scale;
+            state.pointY = e.clientY - rect.top - ys * state.scale;
+            
+            // Päivitä CSS-muuttuja fontin skaalausta varten
+            container.style.setProperty('--map-scale', state.scale);
+
+            setTransform();
+            updateCoords(e.clientX, e.clientY);
+        });
+
+        container.addEventListener('mousedown', (e) => {
+            // Vain Move-tilassa voi raahata
+            if (appMode !== 'move') return;
+            
+            if(e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
+            state.panning = true;
+            state.startX = e.clientX - state.pointX;
+            state.startY = e.clientY - state.pointY;
+            container.style.cursor = 'grabbing';
+        });
+
+        container.addEventListener('mousemove', (e) => {
+            updateCoords(e.clientX, e.clientY);
+            if (!state.panning) return;
+            state.pointX = e.clientX - state.startX;
+            state.pointY = e.clientY - state.startY;
+            setTransform();
+        });
+
+        container.addEventListener('mouseup', () => { 
+            state.panning = false; 
+            if (appMode === 'move') container.style.cursor = 'grab';
+        });
+
+        container.addEventListener('mouseleave', () => {
+            state.panning = false;
+            if (appMode === 'move') container.style.cursor = 'grab';
+        });
+    </script>
+</body>
+</html>
